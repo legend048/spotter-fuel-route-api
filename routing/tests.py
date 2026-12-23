@@ -126,6 +126,19 @@ class RefuelingOptimizerTests(TestCase):
         with self.assertRaises(UnreachableRouteError):
             optimize_fuel_stops(900.0, stations, max_range_miles=500.0, mpg=10.0)
 
+    def test_micro_stop_suppression_avoids_one_gallon_topoffs(self) -> None:
+        # On a 700-mile trip starting full (50 gal), stations at mile 400 ($3.00) and
+        # mile 410 ($3.01) should result in 1 clean stop at mile 400 rather than
+        # stopping again 10 miles later for 1 gallon.
+        stations = [
+            _make_station(1, 400.0, 3.00),
+            _make_station(2, 410.0, 3.01),
+        ]
+        result = optimize_fuel_stops(700.0, stations, max_range_miles=500.0, mpg=10.0)
+        self.assertEqual(len(result.stops), 1)
+        self.assertEqual(result.stops[0].corridor_station.distance_from_start_miles, 400.0)
+        self.assertAlmostEqual(result.stops[0].gallons_purchased, 20.0, places=4)
+
 
 class RouteAPIIntegrationTests(TestCase):
     def setUp(self) -> None:

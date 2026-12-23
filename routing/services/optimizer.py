@@ -5,6 +5,7 @@ from routing.services.spatial import CorridorStation
 
 EPS = 1e-9
 SAME_MILE_EPS = 0.05
+INF = 1e18
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,9 +29,7 @@ class OptimizationResult:
     cheapest_station_on_route: CorridorStation | None
 
 
-def _prune_co_located_stations(
-    stations: list[CorridorStation],
-) -> list[CorridorStation]:
+def _prune_co_located_stations(stations: list[CorridorStation]) -> list[CorridorStation]:
     """Sort stations along the route and drop strictly worse co-located stations."""
     ordered = sorted(
         stations,
@@ -67,17 +66,17 @@ def optimize_fuel_stops(
     max_range_miles: float = 500.0,
     mpg: float = 10.0,
     initial_tank_gallons: float | None = None,
+    stop_overhead_usd: float = 3.0,
 ) -> OptimizationResult:
-    """Solve optimal refueling using Khuller-Malekian-Mestre greedy lookahead.
+    """Solve optimal refueling using exact O(N^2) Khuller-Malekian-Mestre DP.
 
-    Tie-break rule: when an equal-priced station is reachable on the current tank
-    and keeps the next strictly cheaper station (or the end of range) reachable,
-    defer buying to minimize total number of stops without increasing cost.
+    `stop_overhead_usd` is a virtual per-stop penalty used solely in the DP objective
+    so an extra highway stop is only taken when it saves at least that much fuel cost
+    (eliminating 1-gallon micro-stops). Reported `cost_usd` and `total_fuel_cost_usd`
+    always reflect pure pump spend (`gallons_purchased * retail_price`).
     """
     tank_capacity = max_range_miles / mpg
-    start_tank = (
-        tank_capacity if initial_tank_gallons is None else float(initial_tank_gallons)
-    )
+    start_tank = tank_capacity if initial_tank_gallons is None else float(initial_tank_gallons)
     if start_tank < -EPS or start_tank > tank_capacity + EPS:
         raise ValueError(f"initial_tank_gallons must be between 0 and {tank_capacity}")
 
@@ -106,7 +105,6 @@ def optimize_fuel_stops(
             cheapest_station_on_route=cheapest_station,
         )
 
-    # Filter to route bounds [0, total_distance_miles].
     in_bounds = [
         cs
         for cs in corridor_stations
@@ -114,7 +112,7 @@ def optimize_fuel_stops(
     ]
     stations = _prune_co_located_stations(in_bounds)
 
-    # If starting fuel already reaches the destination, zero stops are required.
+    # Starting fuel already reaches the destination: zero stops required.
     if total_distance_miles <= start_tank * mpg + EPS:
         return OptimizationResult(
             stops=[],
@@ -139,10 +137,7 @@ def optimize_fuel_stops(
             f"exceeding initial range of {initial_range:.1f} miles."
         )
     for i in range(len(stations) - 1):
-        gap = (
-            stations[i + 1].distance_from_start_miles
-            - stations[i].distance_from_start_miles
-        )
+        gap = stations[i + 1].distance_from_start_miles - stations[i].distance_from_start_miles
         if gap > max_range_miles + EPS:
             raise UnreachableRouteError(
                 f"Unreachable gap of {gap:.1f} miles between fuel stations "
@@ -155,76 +150,166 @@ def optimize_fuel_stops(
             f"exceeding max range of {max_range_miles:.1f} miles."
         )
 
-    # Append destination sentinel with price -1.0 so reaching the finish beats buying extra gas.
-    miles = [cs.distance_from_start_miles for cs in stations] + [total_distance_miles]
-    prices = [cs.station.retail_price for cs in stations] + [-1.0]
-    n_stations = len(stations)
+    # Node 0 = start (departing with start_tank gallons at cost 0).
+    # Nodes 1..N = pruned stations, Node M = N + 1 = finish.
+    penalty = max(float(stop_overhead_usd), 1e-4)
+    miles = [0.0] + [cs.distance_from_start_miles for cs in stations] + [total_distance_miles]
+    prices = [0.0] + [cs.station.retail_price for cs in stations] + [0.0]
+    finish_idx = len(miles) - 1
 
+    # F[i]: min objective to depart node i with full tank (start_tank at i=0, tank_capacity else).
+    # A[i]: min objective to arrive at node i with 0 gallons before paying stop overhead at i.
+    full_cost = [INF] * (finish_idx + 1)
+    empty_cost = [INF] * (finish_idx + 1)
+    full_prev: list[tuple | None] = [None] * (finish_idx + 1)
+    empty_prev: list[tuple | None] = [None] * (finish_idx + 1)
+    full_cost[0] = 0.0
+
+    for i in range(finish_idx):
+        cap_i = start_tank if i == 0 else tank_capacity
+        price_i = prices[i]
+        mile_i = miles[i]
+
+        # 1) Transitions from arriving empty at station i.
+        if i >= 1 and empty_cost[i] < INF:
+            cand_fill = empty_cost[i] + penalty + tank_capacity * price_i
+            if cand_fill < full_cost[i]:
+                full_cost[i] = cand_fill
+                full_prev[i] = ("A_fill", i, tank_capacity)
+
+            for j in range(i + 1, finish_idx + 1):
+                dist_ij = miles[j] - mile_i
+                if dist_ij > max_range_miles + EPS:
+                    break
+                gal = dist_ij / mpg
+                cand_j = empty_cost[i] + penalty + gal * price_i
+                if cand_j < empty_cost[j]:
+                    empty_cost[j] = cand_j
+                    empty_prev[j] = ("A_part", i, gal)
+
+        # 2) Partial-fill bridge: depart u full -> buy partial at i -> arrive empty at w.
+        if i >= 1:
+            # Handle u = 0 explicitly because start_tank may differ from tank_capacity.
+            if mile_i <= start_tank * mpg + EPS and full_cost[0] < INF:
+                for w in range(i + 1, finish_idx + 1):
+                    if miles[w] - mile_i > max_range_miles + EPS:
+                        break
+                    gal = miles[w] / mpg - start_tank
+                    if gal > 1e-7:
+                        cand_w = full_cost[0] + penalty + gal * price_i
+                        if cand_w < empty_cost[w]:
+                            empty_cost[w] = cand_w
+                            empty_prev[w] = ("F_bridge", 0, i, gal)
+
+            # Two-pointer sliding min over 1 <= u < i (all depart with tank_capacity).
+            u_start = i - 1
+            while u_start >= 1 and mile_i - miles[u_start] <= max_range_miles + EPS:
+                u_start -= 1
+            cur_u = u_start + 1
+            best_base = INF
+            best_u = -1
+
+            for w in range(i + 1, finish_idx + 1):
+                if miles[w] - mile_i > max_range_miles + EPS:
+                    break
+                while cur_u < i and miles[w] - miles[cur_u] >= max_range_miles - EPS:
+                    if full_cost[cur_u] < INF:
+                        val = full_cost[cur_u] - (miles[cur_u] / mpg + tank_capacity) * price_i
+                        if val < best_base:
+                            best_base = val
+                            best_u = cur_u
+                    cur_u += 1
+                if best_u != -1:
+                    gal = (miles[w] - miles[best_u]) / mpg - tank_capacity
+                    if gal > 1e-7:
+                        cand_w = best_base + penalty + (miles[w] / mpg) * price_i
+                        if cand_w < empty_cost[w]:
+                            empty_cost[w] = cand_w
+                            empty_prev[w] = ("F_bridge", best_u, i, gal)
+
+        # 3) Top up to full at station v < finish_idx after departing node i full.
+        if full_cost[i] < INF:
+            max_reach_i = cap_i * mpg + EPS
+            for v in range(i + 1, finish_idx):
+                dist_iv = miles[v] - mile_i
+                if dist_iv > max_reach_i:
+                    break
+                rem = cap_i - dist_iv / mpg
+                gal = tank_capacity - rem
+                if gal > 1e-7:
+                    cand_v = full_cost[i] + penalty + gal * prices[v]
+                    if cand_v < full_cost[v]:
+                        full_cost[v] = cand_v
+                        full_prev[v] = ("F_topup", i, v, gal)
+
+    # Pick cheapest feasible arrival state at destination node.
+    best_obj = empty_cost[finish_idx]
+    end_state: tuple[str, int] = ("A", finish_idx)
+    for u in range(finish_idx):
+        cap_u = start_tank if u == 0 else tank_capacity
+        if miles[finish_idx] - miles[u] <= cap_u * mpg + EPS and full_cost[u] < best_obj:
+            best_obj = full_cost[u]
+            end_state = ("F", u)
+
+    if best_obj >= INF:
+        raise UnreachableRouteError(
+            f"Unable to find a valid refueling plan for {total_distance_miles:.1f}-mile route."
+        )
+
+    # Backtrack selected (station_idx, gallons_purchased) pairs.
+    chosen: list[tuple[int, float]] = []
+    mode, node = end_state
+    while not (mode == "F" and node == 0):
+        if mode == "F":
+            rec = full_prev[node]
+            assert rec is not None
+            if rec[0] == "A_fill":
+                _, st_idx, gal = rec
+                chosen.append((st_idx, gal))
+                mode, node = "A", st_idx
+            else:
+                _, prev_u, st_idx, gal = rec
+                chosen.append((st_idx, gal))
+                mode, node = "F", prev_u
+        else:
+            rec = empty_prev[node]
+            assert rec is not None
+            if rec[0] == "A_part":
+                _, st_idx, gal = rec
+                chosen.append((st_idx, gal))
+                mode, node = "A", st_idx
+            else:
+                _, prev_u, st_idx, gal = rec
+                chosen.append((st_idx, gal))
+                mode, node = "F", prev_u
+
+    chosen.reverse()
+
+    # Forward simulate to produce exact arrival/departure tank levels and pump costs.
     tank = start_tank
     cur_mile = 0.0
     stops: list[FuelStopPlan] = []
-
-    for k in range(n_stations):
-        mile_k = miles[k]
-        price_k = prices[k]
-        leg_gallons = (mile_k - cur_mile) / mpg
-        tank = max(0.0, tank - leg_gallons)
-        cur_mile = mile_k
-
-        # If current tank already reaches the destination, no need to buy any more fuel.
-        if total_distance_miles - cur_mile <= tank * mpg + EPS:
-            break
-
-        # Find first strictly cheaper reachable node (real station or destination sentinel).
-        j_cheaper: int | None = None
-        for j in range(k + 1, n_stations + 1):
-            if miles[j] - cur_mile > max_range_miles + EPS:
-                break
-            if prices[j] < price_k - EPS:
-                j_cheaper = j
-                break
-
-        # Equal-price tie-break: defer buying if an equal-priced station is reachable now
-        # and keeps j_cheaper reachable (or lets us continue without extra cost).
-        defer_purchase = False
-        current_reach_mile = cur_mile + tank * mpg
-        for j in range(k + 1, n_stations):
-            if miles[j] > current_reach_mile + EPS:
-                break
-            if abs(prices[j] - price_k) <= EPS:
-                if (
-                    j_cheaper is None
-                    or miles[j_cheaper] - miles[j] <= max_range_miles + EPS
-                ):
-                    defer_purchase = True
-                    break
-
-        if defer_purchase:
-            buy = 0.0
-        elif j_cheaper is not None:
-            needed = (miles[j_cheaper] - cur_mile) / mpg
-            buy = max(0.0, min(tank_capacity - tank, needed - tank))
-        else:
-            buy = max(0.0, tank_capacity - tank)
-
-        if buy > 1e-6:
-            dep_tank = tank + buy
-            stop_cost = round(buy * price_k, 2)
-            stops.append(
-                FuelStopPlan(
-                    stop_number=len(stops) + 1,
-                    corridor_station=stations[k],
-                    tank_on_arrival_gallons=tank,
-                    gallons_purchased=buy,
-                    tank_on_departure_gallons=dep_tank,
-                    cost_usd=stop_cost,
-                )
+    for st_idx, buy in chosen:
+        cs = stations[st_idx - 1]
+        leg_gal = (cs.distance_from_start_miles - cur_mile) / mpg
+        tank = max(0.0, tank - leg_gal)
+        cur_mile = cs.distance_from_start_miles
+        buy_clamped = min(max(0.0, buy), max(0.0, tank_capacity - tank))
+        dep_tank = tank + buy_clamped
+        stop_cost = round(buy_clamped * cs.station.retail_price, 2)
+        stops.append(
+            FuelStopPlan(
+                stop_number=len(stops) + 1,
+                corridor_station=cs,
+                tank_on_arrival_gallons=tank,
+                gallons_purchased=buy_clamped,
+                tank_on_departure_gallons=dep_tank,
+                cost_usd=stop_cost,
             )
-            tank = dep_tank
+        )
+        tank = dep_tank
 
-    # Consume fuel for the remaining leg to destination.
     tank = max(0.0, tank - (total_distance_miles - cur_mile) / mpg)
-
     total_gallons = sum(stop.gallons_purchased for stop in stops)
     total_cost = round(sum(stop.cost_usd for stop in stops), 2)
 

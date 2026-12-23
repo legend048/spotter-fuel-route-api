@@ -22,7 +22,7 @@ To rebuild `data/us_places.json` from US Census 2024 Gazetteer and GeoNames US p
 - **Offline geocoding (`load_fuel_stations`)**: excludes Canadian rows (`AB, BC, MB, NB, NL, NS, NT, NU, ON, PE, QC, SK, YT`), deduplicates by `OPIS Truckstop ID` keeping the lowest `Retail Price`, and resolves city coordinates via Census 2024 Places + GeoNames US.
 - **1 external API call per cold request**: `City, ST` and `City, State` inputs resolve locally from `data/us_places.json` (`0` geocoding calls), leaving **1** cached call to OSRM (`router.project-osrm.org`). Non-US inputs are rejected (`400`).
 - **Spatial corridor search (`routing/services/spatial.py`)**: preloaded `0.25° x 0.25°` in-memory grid finds stations within `15` miles of the route polyline (widens to `30` miles if needed for reachability).
-- **Optimal refueling (`routing/services/optimizer.py`)**: Khuller-Malekian-Mestre greedy lookahead with equal-price tie-breaking to minimize both total fuel cost and unnecessary stops.
+- **Optimal refueling (`routing/services/optimizer.py`)**: exact `O(N^2)` Khuller-Malekian-Mestre Dynamic Programming with a virtual `$3.00` stop overhead so extra highway stops are only added when they save meaningful fuel (eliminating 1-gallon micro-stops). Reported `total_fuel_cost_usd` reflects pure pump spend (`gallons * price`).
 
 ## Endpoints
 - `GET /` or `GET /api/route/map/?start=New+York,+NY&finish=Los+Angeles,+CA` — interactive Leaflet map UI
