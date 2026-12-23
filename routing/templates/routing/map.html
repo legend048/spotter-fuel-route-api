@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spotter Fuel Route Optimizer</title>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  >
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+    }
+    header {
+      padding: 14px 20px;
+      background: #1e293b;
+      border-bottom: 1px solid #334155;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand {
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: 0.2px;
+      color: #f8fafc;
+      text-decoration: none;
+    }
+    form.search-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    form.search-bar input {
+      padding: 8px 12px;
+      border-radius: 6px;
+      border: 1px solid #475569;
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 14px;
+      min-width: 170px;
+    }
+    form.search-bar button {
+      padding: 8px 16px;
+      border: none;
+      border-radius: 6px;
+      background: #38bdf8;
+      color: #0f172a;
+      font-weight: 600;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    form.search-bar button:hover { background: #7dd3fc; }
+    .presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 10px 20px;
+      background: #162032;
+      border-bottom: 1px solid #334155;
+      font-size: 13px;
+      align-items: center;
+    }
+    .presets a {
+      color: #7dd3fc;
+      text-decoration: none;
+      padding: 4px 10px;
+      border: 1px solid #334155;
+      border-radius: 999px;
+    }
+    .presets a:hover { background: #1e293b; }
+    .error-box {
+      margin: 16px 20px;
+      padding: 12px 16px;
+      border-radius: 8px;
+      background: #7f1d1d;
+      color: #fecaca;
+      border: 1px solid #ef4444;
+      font-size: 14px;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 10px;
+      padding: 14px 20px;
+      background: #0f172a;
+    }
+    .metric-card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .metric-label { font-size: 11px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; }
+    .metric-value { font-size: 18px; font-weight: 700; margin-top: 4px; color: #f8fafc; }
+    .layout {
+      display: grid;
+      grid-template-columns: 1fr 340px;
+      height: calc(100vh - 185px);
+      min-height: 460px;
+    }
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: 1fr; height: auto; }
+      #map { height: 420px; }
+    }
+    #map { width: 100%; height: 100%; background: #0f172a; }
+    aside {
+      background: #1e293b;
+      border-left: 1px solid #334155;
+      overflow-y: auto;
+      padding: 14px;
+    }
+    aside h2 { margin: 0 0 12px; font-size: 15px; color: #e2e8f0; }
+    .stop-item {
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 10px;
+      font-size: 13px;
+    }
+    .stop-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+    .badge {
+      background: #f59e0b;
+      color: #0f172a;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      margin-right: 6px;
+    }
+    .muted { color: #94a3b8; font-size: 12px; }
+    .stop-marker {
+      background: #f59e0b;
+      color: #0f172a;
+      border: 2px solid #0f172a;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 11px;
+      padding: 2px 6px;
+      white-space: nowrap;
+      text-align: center;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+    }
+    .pin-start {
+      background: #22c55e;
+      color: #052e16;
+      border: 2px solid #052e16;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 11px;
+      padding: 2px 7px;
+    }
+    .pin-finish {
+      background: #ef4444;
+      color: #450a0a;
+      border: 2px solid #450a0a;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 11px;
+      padding: 2px 7px;
+    }
+    .empty-state {
+      max-width: 640px;
+      margin: 60px auto;
+      padding: 24px;
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 10px;
+      text-align: center;
+    }
+    .empty-state p { color: #cbd5e1; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <header>
+    <a class="brand" href="/">Spotter Fuel Route Optimizer</a>
+    <form class="search-bar" method="get" action="/api/route/map/">
+      <input type="text" name="start" placeholder="Start (e.g. New York, NY)" value="{{ start }}" required>
+      <input type="text" name="finish" placeholder="Finish (e.g. Los Angeles, CA)" value="{{ finish }}" required>
+      <input type="number" name="initial_fuel_gallons" step="1" min="0" max="50" style="min-width:95px;width:95px" title="Initial tank gallons (0-50)" value="{{ initial_fuel_gallons }}">
+      <button type="submit">Plan Route</button>
+    </form>
+  </header>
+
+  <div class="presets">
+    <span class="muted">Try:</span>
+    <a href="/api/route/map/?start=New+York%2C+NY&finish=Los+Angeles%2C+CA">NYC &rarr; LA</a>
+    <a href="/api/route/map/?start=Chicago%2C+IL&finish=Miami%2C+FL">Chicago &rarr; Miami</a>
+    <a href="/api/route/map/?start=Seattle%2C+WA&finish=Denver%2C+CO">Seattle &rarr; Denver</a>
+    <a href="/api/route/map/?start=Dallas%2C+TX&finish=Houston%2C+TX">Dallas &rarr; Houston (no stop)</a>
+    {% if api_url %}
+      <a href="{{ api_url }}" target="_blank" style="margin-left:auto">View Raw JSON</a>
+    {% endif %}
+  </div>
+
+  {% if error %}
+    <div class="error-box">{{ error }}</div>
+  {% endif %}
+
+  {% if result %}
+    <div class="metrics">
+      <div class="metric-card">
+        <div class="metric-label">Distance</div>
+        <div class="metric-value">{{ result.route.distance_miles }} mi</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Total Fuel Cost</div>
+        <div class="metric-value">${{ result.fuel_summary.total_fuel_cost_usd|floatformat:2 }}</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Fuel Stops</div>
+        <div class="metric-value">{{ result.fuel_summary.stops_count }}</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Gallons Bought</div>
+        <div class="metric-value">{{ result.fuel_summary.total_gallons_purchased|floatformat:2 }} gal</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">External API Calls</div>
+        <div class="metric-value">{{ result.meta.external_api_calls }}</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Compute Time</div>
+        <div class="metric-value">{{ result.meta.compute_time_ms }} ms</div>
+      </div>
+    </div>
+
+    <div class="layout">
+      <div id="map"></div>
+      <aside>
+        <h2>Optimal Fuel Stops ({{ result.fuel_stops|length }})</h2>
+        {% if result.fuel_stops %}
+          {% for stop in result.fuel_stops %}
+            <div class="stop-item">
+              <div class="stop-head">
+                <span><span class="badge">#{{ stop.stop_number }}</span>{{ stop.name }}</span>
+                <span>${{ stop.cost_usd|floatformat:2 }}</span>
+              </div>
+              <div class="muted">{{ stop.city }}, {{ stop.state }} &middot; {{ stop.address }}</div>
+              <div class="muted" style="margin-top:4px">
+                Mile {{ stop.distance_from_start_miles }} &middot;
+                ${{ stop.retail_price_per_gallon|floatformat:3 }}/gal &middot;
+                Buy {{ stop.gallons_purchased|floatformat:2 }} gal
+              </div>
+            </div>
+          {% endfor %}
+        {% else %}
+          <div class="stop-item">
+            <div class="stop-head"><span>No fuel stops required</span></div>
+            <div class="muted">
+              Starting tank ({{ result.fuel_summary.initial_tank_gallons }} gal) covers this
+              {{ result.route.distance_miles }} mi trip with
+              {{ result.fuel_summary.ending_tank_gallons }} gal remaining.
+            </div>
+            {% if result.fuel_summary.cheapest_station_on_route %}
+              <div class="muted" style="margin-top:8px">
+                Cheapest nearby: <strong>{{ result.fuel_summary.cheapest_station_on_route.name }}</strong>
+                ({{ result.fuel_summary.cheapest_station_on_route.city }},
+                {{ result.fuel_summary.cheapest_station_on_route.state }}) at
+                ${{ result.fuel_summary.cheapest_station_on_route.retail_price_per_gallon|floatformat:3 }}/gal.
+              </div>
+            {% endif %}
+          </div>
+        {% endif %}
+      </aside>
+    </div>
+
+    {{ result|json_script:"route-data" }}
+    <script
+      src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+      integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+      crossorigin=""
+    ></script>
+    <script>
+      const routeData = JSON.parse(document.getElementById("route-data").textContent);
+      const map = L.map("map");
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 18,
+        attribution: "&copy; OpenStreetMap contributors"
+      }).addTo(map);
+
+      const routeFeature = routeData.map.geojson.features.find(f => f.properties.kind === "route");
+      const latLngs = routeFeature.geometry.coordinates.map(([lon, lat]) => [lat, lon]);
+      const polyline = L.polyline(latLngs, { color: "#38bdf8", weight: 4, opacity: 0.9 }).addTo(map);
+
+      const startIcon = L.divIcon({ className: "", html: '<div class="pin-start">START</div>', iconAnchor: [24, 12] });
+      const finishIcon = L.divIcon({ className: "", html: '<div class="pin-finish">END</div>', iconAnchor: [20, 12] });
+
+      L.marker([routeData.start.lat, routeData.start.lon], { icon: startIcon })
+        .addTo(map)
+        .bindPopup(`<b>Start</b><br>${routeData.start.display_name}`);
+
+      L.marker([routeData.finish.lat, routeData.finish.lon], { icon: finishIcon })
+        .addTo(map)
+        .bindPopup(`<b>Finish</b><br>${routeData.finish.display_name}`);
+
+      routeData.fuel_stops.forEach(stop => {
+        const icon = L.divIcon({
+          className: "",
+          html: `<div class="stop-marker">#${stop.stop_number} $${stop.retail_price_per_gallon.toFixed(2)}</div>`,
+          iconAnchor: [28, 12]
+        });
+        L.marker([stop.lat, stop.lon], { icon })
+          .addTo(map)
+          .bindPopup(
+            `<b>#${stop.stop_number} ${stop.name}</b><br>` +
+            `${stop.city}, ${stop.state}<br>` +
+            `Mile ${stop.distance_from_start_miles}<br>` +
+            `$${stop.retail_price_per_gallon.toFixed(3)}/gal &middot; ${stop.gallons_purchased.toFixed(2)} gal<br>` +
+            `<b>Cost: $${stop.cost_usd.toFixed(2)}</b>`
+          );
+      });
+
+      if (latLngs.length > 1) {
+        map.fitBounds(polyline.getBounds(), { padding: [30, 30] });
+      } else {
+        map.setView([routeData.start.lat, routeData.start.lon], 10);
+      }
+    </script>
+  {% elif not error %}
+    <div class="empty-state">
+      <h2>Plan Your Most Cost-Effective US Fuel Route</h2>
+      <p>
+        Enter a start and finish location in the United States above, or pick a preset route.
+        Vehicle model: 500-mile max range, 10 MPG (50-gallon tank), starting full by default.
+      </p>
+      <p class="muted">API endpoints: <code>GET/POST /api/route/</code> &middot; <code>GET /api/route/map/</code> &middot; <code>GET /api/health/</code></p>
+    </div>
+  {% endif %}
+</body>
+</html>

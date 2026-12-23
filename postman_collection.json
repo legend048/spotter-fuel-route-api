@@ -1,0 +1,101 @@
+{
+  "info": {
+    "name": "Spotter Fuel Route Optimizer API",
+    "description": "Optimal US fuel-stop route planner built in Django 6.1.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8000"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health Check",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/api/health/"
+      }
+    },
+    {
+      "name": "Route Plan - NYC to LA (POST)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const data = pm.response.json();",
+              "const template = `",
+              "  <div style=\"font-family:sans-serif;padding:12px;\">",
+              "    <h3>{{start.display_name}} &rarr; {{finish.display_name}}</h3>",
+              "    <p><b>Distance:</b> {{route.distance_miles}} mi | <b>Stops:</b> {{fuel_summary.stops_count}} | <b>Total Cost:</b> \\${{fuel_summary.total_fuel_cost_usd}} | <b>External API Calls:</b> {{meta.external_api_calls}}</p>",
+              "    <p><a href=\"{{map.interactive_map_url}}\" target=\"_blank\">Open Interactive Leaflet Map</a></p>",
+              "    <table border=\"1\" cellpadding=\"6\" cellspacing=\"0\" style=\"border-collapse:collapse;width:100%\">",
+              "      <tr><th>#</th><th>Station</th><th>City, State</th><th>Mile</th><th>$/gal</th><th>Gallons</th><th>Cost</th></tr>",
+              "      {{#each fuel_stops}}",
+              "      <tr><td>{{stop_number}}</td><td>{{name}}</td><td>{{city}}, {{state}}</td><td>{{distance_from_start_miles}}</td><td>\\${{retail_price_per_gallon}}</td><td>{{gallons_purchased}}</td><td>\\${{cost_usd}}</td></tr>",
+              "      {{/each}}",
+              "    </table>",
+              "  </div>`;",
+              "pm.visualizer.set(template, data);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"New York, NY\",\n  \"finish\": \"Los Angeles, CA\"\n}"
+        },
+        "url": "{{base_url}}/api/route/"
+      }
+    },
+    {
+      "name": "Route Plan - Chicago to Miami (GET)",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/api/route/?start=Chicago%2C%20IL&finish=Miami%2C%20FL"
+      }
+    },
+    {
+      "name": "Route Plan - Dallas to Houston (No Stop Needed)",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/api/route/?start=Dallas%2C%20TX&finish=Houston%2C%20TX"
+      }
+    },
+    {
+      "name": "Interactive Map HTML - NYC to LA",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/api/route/map/?start=New+York%2C+NY&finish=Los+Angeles%2C+CA"
+      }
+    },
+    {
+      "name": "Validation Error - Non-US Location",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Toronto, ON\",\n  \"finish\": \"Chicago, IL\"\n}"
+        },
+        "url": "{{base_url}}/api/route/"
+      }
+    }
+  ]
+}
