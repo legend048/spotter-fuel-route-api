@@ -8,7 +8,7 @@ from routing.models import FuelStation
 from routing.services.city_normalizer import normalize_city, spaceless_city
 from routing.services.exceptions import LocationOutsideUSAError, UnreachableRouteError
 from routing.services.geocoder import resolve_us_location
-from routing.services.optimizer import optimize_fuel_stops
+from routing.services.optimizer import _prune_bucketed_stations, optimize_fuel_stops
 from routing.services.osrm import RouteData
 from routing.services.spatial import CorridorStation, StationRecord, clear_station_index
 
@@ -138,6 +138,29 @@ class RefuelingOptimizerTests(TestCase):
         self.assertEqual(len(result.stops), 1)
         self.assertEqual(result.stops[0].corridor_station.distance_from_start_miles, 400.0)
         self.assertAlmostEqual(result.stops[0].gallons_purchased, 20.0, places=4)
+
+    def test_three_mile_bucket_pruning_keeps_cheapest_and_preserves_reachability(self) -> None:
+        # Three stations in the [300, 303) mile bucket should prune to the cheapest one.
+        bucketed = _prune_bucketed_stations(
+            [
+                _make_station(1, 300.2, 3.40),
+                _make_station(2, 301.4, 2.85),
+                _make_station(3, 302.7, 3.15),
+            ]
+        )
+        self.assertEqual(len(bucketed), 1)
+        self.assertEqual(bucketed[0].station.opis_truckstop_id, 2)
+
+        # Boundary safety: [498, 501) holds 499.5 ($3.50, reachable) and 500.8 ($2.90, past 500).
+        # Fallback to 0.05-mile pruning keeps 499.5 so the 900-mile trip stays reachable.
+        boundary_stations = [
+            _make_station(10, 499.5, 3.50),
+            _make_station(11, 500.8, 2.90),
+        ]
+        result = optimize_fuel_stops(900.0, boundary_stations, max_range_miles=500.0, mpg=10.0)
+        self.assertEqual(
+            [s.corridor_station.station.opis_truckstop_id for s in result.stops], [10, 11]
+        )
 
 
 class RouteAPIIntegrationTests(TestCase):

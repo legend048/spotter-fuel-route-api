@@ -5,6 +5,7 @@ from routing.services.spatial import CorridorStation
 
 EPS = 1e-9
 SAME_MILE_EPS = 0.05
+BUCKET_MILES = 3.0
 INF = 1e18
 
 
@@ -60,6 +61,59 @@ def _prune_co_located_stations(stations: list[CorridorStation]) -> list[Corridor
     return pruned
 
 
+def _prune_bucketed_stations(
+    stations: list[CorridorStation], bucket_miles: float = BUCKET_MILES
+) -> list[CorridorStation]:
+    """Keep the cheapest station in each highway bucket (e.g. 3 miles)."""
+    ordered = sorted(
+        stations,
+        key=lambda cs: (
+            cs.distance_from_start_miles,
+            cs.station.retail_price,
+            cs.off_route_miles,
+            cs.station.opis_truckstop_id,
+        ),
+    )
+    if not ordered:
+        return []
+    pruned: list[CorridorStation] = []
+    cur_bucket = int(ordered[0].distance_from_start_miles // bucket_miles)
+    best = ordered[0]
+    for cs in ordered[1:]:
+        bucket = int(cs.distance_from_start_miles // bucket_miles)
+        if bucket == cur_bucket:
+            if (cs.station.retail_price, cs.off_route_miles, cs.station.opis_truckstop_id) < (
+                best.station.retail_price,
+                best.off_route_miles,
+                best.station.opis_truckstop_id,
+            ):
+                best = cs
+        else:
+            pruned.append(best)
+            cur_bucket = bucket
+            best = cs
+    pruned.append(best)
+    return pruned
+
+
+def _is_reachable_chain(
+    stations: list[CorridorStation],
+    total_distance_miles: float,
+    initial_range: float,
+    max_range_miles: float,
+) -> bool:
+    if not stations:
+        return False
+    if stations[0].distance_from_start_miles > initial_range + EPS:
+        return False
+    for i in range(len(stations) - 1):
+        if stations[i + 1].distance_from_start_miles - stations[i].distance_from_start_miles > (
+            max_range_miles + EPS
+        ):
+            return False
+    return total_distance_miles - stations[-1].distance_from_start_miles <= max_range_miles + EPS
+
+
 def optimize_fuel_stops(
     total_distance_miles: float,
     corridor_stations: list[CorridorStation],
@@ -68,7 +122,12 @@ def optimize_fuel_stops(
     initial_tank_gallons: float | None = None,
     stop_overhead_usd: float = 3.0,
 ) -> OptimizationResult:
-    """Solve optimal refueling using exact O(N^2) Khuller-Malekian-Mestre DP.
+    """Solve optimal refueling using 3-mile bucket pruning + O(N * W) KMM DP.
+
+    Buckets corridor stations into 3-mile segments keeping the cheapest per bucket
+    (falling back to 0.05-mile co-location pruning if a bucket boundary would break
+    reachability), then runs window-bounded Khuller-Malekian-Mestre DP over the
+    500-mile range window `W`.
 
     `stop_overhead_usd` is a virtual per-stop penalty used solely in the DP objective
     so an extra highway stop is only taken when it saves at least that much fuel cost
@@ -110,7 +169,6 @@ def optimize_fuel_stops(
         for cs in corridor_stations
         if -EPS <= cs.distance_from_start_miles <= total_distance_miles + EPS
     ]
-    stations = _prune_co_located_stations(in_bounds)
 
     # Starting fuel already reaches the destination: zero stops required.
     if total_distance_miles <= start_tank * mpg + EPS:
@@ -124,13 +182,17 @@ def optimize_fuel_stops(
             cheapest_station_on_route=cheapest_station,
         )
 
-    if not stations:
+    if not in_bounds:
         raise UnreachableRouteError(
             f"No fuel stations found along the {total_distance_miles:.1f}-mile route."
         )
 
-    # Verify reachability across start -> stations -> destination.
     initial_range = start_tank * mpg
+    stations = _prune_bucketed_stations(in_bounds, BUCKET_MILES)
+    if not _is_reachable_chain(stations, total_distance_miles, initial_range, max_range_miles):
+        stations = _prune_co_located_stations(in_bounds)
+
+    # Verify reachability across start -> stations -> destination.
     if stations[0].distance_from_start_miles > initial_range + EPS:
         raise UnreachableRouteError(
             f"First fuel station is {stations[0].distance_from_start_miles:.1f} miles from start, "
