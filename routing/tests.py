@@ -254,5 +254,9 @@ class RouteAPIIntegrationTests(TestCase):
             "/api/route/map/", {"start": "New York, NY", "finish": "Denver, CO"}
         )
         self.assertEqual(resp.status_code, 200)
+        self.assertEqual(
+            resp.headers.get("Referrer-Policy"), "strict-origin-when-cross-origin"
+        )
         self.assertContains(resp, "leaflet")
+        self.assertContains(resp, "basemaps.cartocdn.com")
         self.assertContains(resp, "Optimal Fuel Stops")

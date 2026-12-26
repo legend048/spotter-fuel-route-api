@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <title>Spotter Fuel Route Optimizer</title>
   <link
     rel="stylesheet"
@@ -291,9 +292,36 @@
     <script>
       const routeData = JSON.parse(document.getElementById("route-data").textContent);
       const map = L.map("map");
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        maxZoom: 18,
-        attribution: "&copy; OpenStreetMap contributors"
+
+      const darkTiles = L.tileLayer(
+        "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+        {
+          subdomains: "abcd",
+          maxZoom: 19,
+          attribution: "&copy; OpenStreetMap contributors &copy; CARTO"
+        }
+      );
+      const lightTiles = L.tileLayer(
+        "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
+        {
+          subdomains: "abcd",
+          maxZoom: 19,
+          attribution: "&copy; OpenStreetMap contributors &copy; CARTO"
+        }
+      );
+      const osmTiles = L.tileLayer(
+        "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+        {
+          maxZoom: 19,
+          attribution: "&copy; OpenStreetMap contributors"
+        }
+      );
+
+      darkTiles.addTo(map);
+      L.control.layers({
+        "Dark Map (CARTO)": darkTiles,
+        "Light Map (CARTO Voyager)": lightTiles,
+        "OpenStreetMap": osmTiles
       }).addTo(map);
 
       const routeFeature = routeData.map.geojson.features.find(f => f.properties.kind === "route");
